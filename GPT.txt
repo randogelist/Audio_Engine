@@ -1,0 +1,5 @@
+Audio-Anchor project state
+Repository: randogelist/Audio_Engine
+Branch: main
+Initial measured endpoint: native Windows x64 reversible 8x8 binary image / mono PCM16 pipeline. The first anchor and its replay settings are in benchmarks/xy400-trio-ratesigma-v1.md. The corresponding C11 implementation is in src/.
+A new performance measurement should identify its inputs, workload, units, elapsed interval and correctness checks so it can be compared with this anchor.

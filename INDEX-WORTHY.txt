@@ -1,0 +1,2 @@
+2026-11-18  XY400 Trio RateSigma v1  benchmarks/xy400-trio-ratesigma-v1.md
+Native Windows x64: 2,488,067.3 frame pairs/s across four uncapped CPU bursts, 8,388,608 exact uncapped round trips. All 12,800 paced round trips met their deadlines. All 705,600 forward PCM samples compared across modes were identical.
