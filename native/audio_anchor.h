@@ -42,6 +42,14 @@ AA_API int aa_frames_per_block(void);
 AA_API int aa_renderer_render(aa_renderer *renderer, const uint8_t *packet,
                               size_t bytes, int16_t *out, size_t sample_capacity);
 
+/* Render the same frame directly from its contiguous gray8 plane. Row zero
+   is the top row, and x increases to the right. Pass exactly side*side bytes
+   for a nonzero side. The plane is borrowed only for this call. PCM capacity
+   and failure behavior are identical to aa_renderer_render. */
+AA_API int aa_renderer_render_gray8(aa_renderer *renderer, uint32_t side,
+                                    const uint8_t *pixels, size_t pixel_bytes,
+                                    int16_t *out, size_t sample_capacity);
+
 #ifdef __cplusplus
 }
 #endif

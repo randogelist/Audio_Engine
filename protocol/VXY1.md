@@ -18,7 +18,16 @@ The rows `[[0, 64], [128, 255]]` produce exactly these 12 bytes.
 56 58 59 31  02 00 00 00  00 40 80 FF
 ```
 
-A producer can encode the example with the Python standard library.
+A C producer can represent the packet directly as bytes.
+
+```c
+#include <stdint.h>
+static const uint8_t frame[] = {
+    'V', 'X', 'Y', '1', 2, 0, 0, 0, 0, 64, 128, 255
+};
+```
+
+A Python producer can construct the same bytes with the standard library.
 
 ```python
 import struct

@@ -76,37 +76,52 @@ static void fill_packet(uint8_t *packet, unsigned side, unsigned frame, int bina
 int main(void)
 {
     uint8_t packet[8 + MAX_SIDE * MAX_SIDE];
-    int16_t got[SAMPLES], expected[SAMPLES];
+    int16_t got[SAMPLES], direct[SAMPLES], expected[SAMPLES];
     static const unsigned sides[] = {1, 2, 3, 5, 7, 8, 9, 13, 17, 29, 32, MAX_SIDE};
     unsigned checked = 0;
     int heard = 0;
     aa_renderer *renderer = aa_renderer_create();
-    if (!renderer || aa_sample_rate() != SOUND_RATE || aa_channels() != 2 ||
-        aa_frames_per_block() != SOUND_BLOCK) return EXIT_FAILURE;
+    aa_renderer *gray_renderer = aa_renderer_create();
+    if (!renderer || !gray_renderer || aa_sample_rate() != SOUND_RATE ||
+        aa_channels() != 2 || aa_frames_per_block() != SOUND_BLOCK) return EXIT_FAILURE;
     for (unsigned run = 0; run < 2; ++run) {
-        if (run) aa_renderer_reset(renderer);
+        if (run) {
+            aa_renderer_reset(renderer);
+            aa_renderer_reset(gray_renderer);
+        }
         reference_reset();
         const uint8_t oversized[] = {'V','X','Y','1', 255,255,255,255};
         const uint8_t empty[] = {'V','X','Y','1', 0,0,0,0};
-        if (aa_renderer_render(renderer, oversized, sizeof oversized, got, SAMPLES) != 1 ||
-            aa_renderer_render(renderer, empty, sizeof empty, got, SAMPLES) != 1)
+        if (aa_renderer_render(renderer, oversized, sizeof oversized, got, SAMPLES) != AA_BAD_FRAME ||
+            aa_renderer_render(renderer, empty, sizeof empty, got, SAMPLES) != AA_BAD_FRAME ||
+            aa_renderer_render_gray8(gray_renderer, UINT32_MAX, packet, 1, direct, SAMPLES) != AA_BAD_FRAME ||
+            aa_renderer_render_gray8(gray_renderer, 0, packet, 0, direct, SAMPLES) != AA_BAD_FRAME ||
+            aa_renderer_render_gray8(gray_renderer, 1, NULL, 1, direct, SAMPLES) != AA_BAD_FRAME ||
+            aa_renderer_render_gray8(NULL, 1, packet, 1, direct, SAMPLES) != AA_BAD_ARGUMENT ||
+            aa_renderer_render_gray8(gray_renderer, 1, packet, 1, NULL, SAMPLES) != AA_BAD_ARGUMENT)
             return EXIT_FAILURE;
         for (unsigned i = 0; i < 128; ++i) {
             int binary = i < 64;
             unsigned side = binary ? 8 : sides[i % (sizeof sides / sizeof *sides)];
             fill_packet(packet, side, i, binary);
-            size_t length = 8 + (size_t)side * side;
+            size_t area = (size_t)side * side;
+            size_t length = 8 + area;
             /* Failed requests precede each valid one. Output and stream state
                must survive validation failure, including short PCM capacity. */
-            for (unsigned k = 0; k < SAMPLES; ++k) got[k] = 1234;
-            if (aa_renderer_render(renderer, packet, length-1, got, SAMPLES) != 1 ||
-                aa_renderer_render(renderer, packet, length, got, SAMPLES-1) != 2)
+            for (unsigned k = 0; k < SAMPLES; ++k) got[k] = direct[k] = 1234;
+            const uint8_t *pixels = packet + 8;
+            if (aa_renderer_render(renderer, packet, length-1, got, SAMPLES) != AA_BAD_FRAME ||
+                aa_renderer_render(renderer, packet, length, got, SAMPLES-1) != AA_BAD_ARGUMENT ||
+                aa_renderer_render_gray8(gray_renderer, side, pixels, area-1, direct, SAMPLES) != AA_BAD_FRAME ||
+                aa_renderer_render_gray8(gray_renderer, side, pixels, area+1, direct, SAMPLES) != AA_BAD_FRAME ||
+                aa_renderer_render_gray8(gray_renderer, side, pixels, area, direct, SAMPLES-1) != AA_BAD_ARGUMENT)
                 return EXIT_FAILURE;
             for (unsigned k = 0; k < SAMPLES; ++k)
-                if (got[k] != 1234) return EXIT_FAILURE;
-            reference_audio(packet + 8, side, expected);
+                if (got[k] != 1234 || direct[k] != 1234) return EXIT_FAILURE;
+            reference_audio(pixels, side, expected);
             if (aa_renderer_render(renderer, packet, length, got, SAMPLES) ||
-                memcmp(got, expected, sizeof got)) {
+                aa_renderer_render_gray8(gray_renderer, side, pixels, area, direct, SAMPLES) ||
+                memcmp(got, expected, sizeof got) || memcmp(direct, expected, sizeof direct)) {
                 fprintf(stderr, "PCM mismatch at pass %u, frame %u, side %u\n", run, i, side);
                 return EXIT_FAILURE;
             }
@@ -115,8 +130,9 @@ int main(void)
         }
     }
     aa_renderer_destroy(renderer);
+    aa_renderer_destroy(gray_renderer);
     if (!heard) return EXIT_FAILURE;
-    printf("PASS %u blocks, %u PCM samples matched the v6 differential oracle.\n",
+    printf("PASS %u blocks, %u PCM samples per input API matched the v6 differential oracle.\n",
            checked, checked*SAMPLES);
     return EXIT_SUCCESS;
 }

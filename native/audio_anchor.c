@@ -105,6 +105,26 @@ static void make_planes(const uint8_t *pixels, uint32_t side, uint64_t area,
     }
 }
 
+static int render_plane(aa_renderer *renderer, uint32_t side,
+                        const uint8_t *pixels, size_t pixel_bytes, int16_t *out)
+{
+    uint64_t area = (uint64_t)side * side;
+    if (!pixels || !side || area != pixel_bytes) return AA_BAD_FRAME;
+
+    int16_t planes[3][64];
+    make_planes(pixels, side, area, planes);
+    sound_render(&renderer->sound, &renderer->settings, (const int16_t (*)[64])planes, out);
+    return AA_OK;
+}
+
+int aa_renderer_render_gray8(aa_renderer *renderer, uint32_t side,
+                             const uint8_t *pixels, size_t pixel_bytes,
+                             int16_t *out, size_t sample_capacity)
+{
+    if (!renderer || !out || sample_capacity < SAMPLES_PER_BLOCK) return AA_BAD_ARGUMENT;
+    return render_plane(renderer, side, pixels, pixel_bytes, out);
+}
+
 int aa_renderer_render(aa_renderer *renderer, const uint8_t *packet,
                        size_t bytes, int16_t *out, size_t sample_capacity)
 {
@@ -112,11 +132,5 @@ int aa_renderer_render(aa_renderer *renderer, const uint8_t *packet,
     if (!packet || bytes < 8 || memcmp(packet, "VXY1", 4)) return AA_BAD_FRAME;
     uint32_t side = (uint32_t)packet[4] | ((uint32_t)packet[5] << 8) |
                     ((uint32_t)packet[6] << 16) | ((uint32_t)packet[7] << 24);
-    uint64_t area = (uint64_t)side * side;
-    if (!side || area != bytes - 8) return AA_BAD_FRAME;
-
-    int16_t planes[3][64];
-    make_planes(packet + 8, side, area, planes);
-    sound_render(&renderer->sound, &renderer->settings, (const int16_t (*)[64])planes, out);
-    return AA_OK;
+    return render_plane(renderer, side, packet + 8, bytes - 8, out);
 }

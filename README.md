@@ -1,48 +1,66 @@
 # Audio-Anchor
 
-Import `visual_to_audio` to turn a square grayscale image into a block of audio. Pass rows of integer pixel values from 0 to 255, or send a packed frame from any language. **Only the visual input format is anchored.** The renderer returns the sample rate, channel count, sample format and number of audio frames with the PCM bytes. [VXY1 input protocol](protocol/VXY1.md)
+Audio-Anchor is a C11 library that renders successive square grayscale images into audio. Include `<audio_anchor.h>`, create one renderer per stream and pass it an `L × L` pixel plane. Each successful call fills one block of interleaved signed 16-bit PCM in a buffer you own.
 
-## Install
+The versioned contract is the [VXY1 visual input format](protocol/VXY1.md). It defines pixel order, intensity and packet framing. The renderer selects the audio profile. An application can feed the same input to a different synthesis implementation.
 
-On Windows x64 with Python 3.9 or newer, download the [prebuilt wheel](dist/audio_anchor-0.1.0-py3-none-win_amd64.whl) using GitHub’s **Download raw file** button. From any Command Prompt, assuming the wheel is in Downloads, run
+## Get the C package
+
+| Package | Contents |
+| --- | --- |
+| [Windows x64 SDK](dist/AudioAnchor_C_SDK_0.1.0_Windows_x64.zip) | Public header, prebuilt DLL, import libraries, CMake package and a compiled WAV example |
+| [Portable C source](dist/AudioAnchor_C_0.1.0_Source.zip) | C11 renderer, DSP sources, CMake project, input specification and standalone C example |
+
+On Windows x64, download the SDK ZIP to Downloads using GitHub’s **Download raw file** button. Paste this line into Command Prompt from any directory to render a WAV from a changing grayscale image.
 
 ```cmd
-py -m pip install "%USERPROFILE%\Downloads\audio_anchor-0.1.0-py3-none-win_amd64.whl"
+mkdir "%TEMP%\AudioAnchorC010" 2>nul & tar.exe -xf "%USERPROFILE%\Downloads\AudioAnchor_C_SDK_0.1.0_Windows_x64.zip" -C "%TEMP%\AudioAnchorC010" && "%TEMP%\AudioAnchorC010\bin\audio_anchor_demo.exe" "%TEMP%\AudioAnchorC010\visual.wav"
 ```
 
-For a source install, use a C11 compiler and an authenticated Git checkout. From the repository root run `python -m pip install .`. For the standalone Windows application, download and extract [XY400 Sound GUI v6](dist/XY400_SoundGUI_v6_Windows_x64.zip), then launch `run.cmd`. Its C sources are in [gui/v6/src](gui/v6/src).
+## Link from a C application
 
-## Render a still image
+Point `CMAKE_PREFIX_PATH` at the extracted SDK or an installed source build. Add these lines to your project's CMakeLists.txt after defining your executable.
 
-```python
-import wave
-from audio_anchor import visual_to_audio
-
-block = visual_to_audio([[0, 64], [128, 255]], blocks=100)
-with wave.open("visual.wav", "wb") as wav:
-    wav.setparams((block.channels, 2, block.sample_rate, 0, "NONE", ""))
-    wav.writeframes(block.pcm)
+```cmake
+find_package(AudioAnchor 0.1 CONFIG REQUIRED)
+target_link_libraries(my_app PRIVATE AudioAnchor::audio_anchor)
 ```
 
-A one-shot call starts from a black reference frame. The optional `blocks` argument holds the image for that many synthesis blocks. At the shipped profile’s 400 updates/s, the example writes 0.25 seconds. Motion triggers sound, so a held image lets the synthesized sound decay.
+On Windows, place `bin/audio_anchor.dll` beside the resulting executable or add the SDK's `bin` directory to the process's `PATH`. For a source build, extract the portable archive and run these commands from the directory containing its top-level CMakeLists.txt. CMake 3.16 or later and a C11 compiler are required for this build.
 
-## Render successive frames
-
-```python
-from audio_anchor import Renderer, pack_frame
-
-with Renderer() as renderer:
-    for pixels in (bytes([0, 0, 0, 0]), bytes([0, 64, 128, 255])):
-        packet = pack_frame(2, pixels)
-        block = renderer.render(packet)
-        # Pass block.pcm and its format metadata to your audio sink.
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --config Release
+cmake --install build --config Release --prefix "/absolute/path/to/audio-anchor"
 ```
 
-Keep a renderer per stream to carry synthesis history between frames. `reset()` starts that stream from black again. Rendering runs entirely in memory without an audio device or GUI. C clients can use the same packet with [audio_anchor.h](native/audio_anchor.h). Build the adapter with the three portable GUI source units `sound.c`, `sound_fx.c` and `hadamard.c`, and link the system math library where required.
+The source build creates a static library by default. Pass `-DBUILD_SHARED_LIBS=ON` at configure time for a shared build. Projects embedding the source with `add_subdirectory` can link the same target.
 
-### Shipped rendering profile
+## Render one image
 
-Version 0.1.0 area-averages each input into an 8×8 plane, then runs the default vertical, horizontal and 2D Walsh transforms and the v6 sound synthesizer. It emits 120 stereo frames per visual update at 48 kHz, interleaved signed 16-bit little-endian PCM in Python. Grayscale quantization and area averaging can map different pictures to the same sound. The GUI supplies the interactive nine layer slots and sound controls. The importable function uses the default profile.
+```c
+#include <audio_anchor.h>
+
+/* The caller creates one renderer for the stream and supplies the PCM buffer. */
+int render_example(aa_renderer *stream, int16_t *pcm, size_t capacity)
+{
+    const uint8_t pixels[] = {0, 64, 128, 255};
+    return aa_renderer_render_gray8(stream, 2, pixels,
+                                    sizeof pixels, pcm, capacity);
+}
+```
+
+Create the stream with `aa_renderer_create()` and check for a null return. Allocate at least `(size_t)aa_channels() * aa_frames_per_block()` individual `int16_t` samples per output block. On `AA_OK`, send the block to your sink at `aa_sample_rate()`. Reuse the renderer across images, call `aa_renderer_reset()` to return to a black reference, and call `aa_renderer_destroy()` when finished. The [complete WAV example](examples/c/main.c) handles the full lifecycle.
+
+For an image already in C memory, the direct call borrows exactly `L * L` contiguous gray8 bytes in top-to-bottom, left-to-right order. For files or messages, `aa_renderer_render()` accepts a complete VXY1 packet containing the same pixels. Both entry points share one renderer and produce the same audio from the same starting state. [Public header](native/audio_anchor.h)
+
+### Default rendering profile
+
+Version 0.1.0 area-averages the image onto an 8×8 grid and applies the vertical, horizontal and 2D Walsh transforms before synthesis. It emits 120 stereo frames per update at 48 kHz, or 400 visual updates per second of audio. Motion triggers sound and a held image lets the sound decay. Different inputs can yield the same audio. The standalone [Windows GUI v6](dist/XY400_SoundGUI_v6_Windows_x64.zip) exposes nine layer slots and sound controls. The C package uses the default profile. [GUI source](gui/v6/src)
+
+## Optional Python binding
+
+The Python binding exposes `visual_to_audio`, `Renderer` and `pack_frame` for the same visual packet and synthesis profile. Install it with `python -m pip install .` from this repository or use the [Windows x64 wheel](dist/audio_anchor-0.1.0-py3-none-win_amd64.whl).
 
 ## Original reversible benchmark
 
